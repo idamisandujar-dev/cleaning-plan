@@ -20,8 +20,8 @@ h2::after{content:"";flex:1;height:1px;background:var(--line)}
 .rule b{display:block;color:var(--deep);font-size:.72rem;letter-spacing:.1em;margin-bottom:2px}
 button{font-family:inherit;font-weight:600;font-size:.85rem;background:var(--pink);color:#fff;border:0;border-radius:99px;padding:9px 18px;cursor:pointer;transition:.15s}
 button:hover{background:var(--deep)}button.ghost{background:var(--soft);color:var(--deep)}button.ghost:hover{background:var(--line)}
-input.name{width:100%;max-width:340px;padding:11px 16px;border:1.5px solid var(--line);border-radius:99px;font-family:inherit;font-size:.95rem;color:var(--text);background:var(--blush);outline:none}
-input.name:focus{border-color:var(--pink);background:#fff}
+input.name,select.name{width:100%;max-width:340px;padding:11px 16px;border:1.5px solid var(--line);border-radius:99px;font-family:inherit;font-size:.95rem;color:var(--text);background:var(--blush);outline:none}
+input.name:focus,select.name:focus{border-color:var(--pink);background:#fff}
 .nav{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .nav .mid{text-align:center}.nav .mid .big{font-size:1.15rem;font-weight:700;color:var(--deep)}
 .nav .mid .sub{color:var(--muted);font-size:.8rem}
@@ -40,6 +40,9 @@ tr.me td{background:var(--soft);color:var(--deep)}
 .grow{flex:1}
 .x{background:transparent;color:var(--muted);padding:2px 8px;font-size:1.1rem;line-height:1}.x:hover{background:var(--soft);color:var(--deep)}
 .add{display:flex;gap:8px;margin-bottom:10px}.add input.name{max-width:none;flex:1}
+.swaprow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.swaprow select.name{max-width:170px;flex:1;min-width:120px}
+.chk{display:flex;gap:8px;align-items:center;font-size:.88rem;margin:10px 0}.chk input{accent-color:var(--pink);width:16px;height:16px}
+.swapitem{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;margin-top:6px;background:var(--blush);border-radius:12px;font-size:.88rem}
 .log div{padding:8px 0;border-bottom:1px solid var(--blush);font-size:.88rem;color:var(--text)}
 .log div:last-child{border:0}.log small{color:var(--muted)}
 .note{font-size:.8rem;color:var(--muted);margin-top:10px}
@@ -63,7 +66,12 @@ footer{text-align:center;color:var(--muted);font-size:.78rem;padding-bottom:30px
 <div class="mid"><div class="big" id="wk"></div><div class="sub" id="wksub"></div><button class="ghost" id="today" style="margin-top:8px">This week</button></div>
 <button class="ghost" id="next">Next &rarr;</button></div></section>
 
-<section class="card"><h2>Zone rotation</h2><table id="zones"></table><div class="note" id="swapnote"></div></section>
+<section class="card"><h2>Zone rotation</h2><table id="zones"></table></section>
+<section class="card"><h2>Swap places</h2>
+<div class="swaprow"><select class="name" id="sa"></select><span>&#8644;</span><select class="name" id="sb"></select><button id="swapbtn">Swap</button></div>
+<label class="chk"><input type="checkbox" id="perm"> Make permanent (this week and all following weeks)</label>
+<div class="note">Unchecked, the swap applies to the week shown above only.</div>
+<div id="swaplist"></div></section>
 <section class="card"><h2>Sunday &middot; Cleaning day</h2><div id="sun"></div></section>
 <section class="card"><h2>Wednesday &middot; Midweek</h2><div id="wed"></div></section>
 <section class="card"><h2>Month-end &middot; Glass</h2><div id="glass"></div></section>
@@ -74,15 +82,13 @@ footer{text-align:center;color:var(--muted);font-size:.78rem;padding-bottom:30px
 </main>
 <footer>Made with care for the household</footer>
 <script>
-// Shared Firebase Realtime Database (keeps the log, checkmarks and grocery list in sync for everyone)
+// Shared Firebase Realtime Database (keeps the log, checkmarks, swaps and grocery list in sync for everyone)
 const DB_URL = "https://house-management-web-imal-default-rtdb.europe-west1.firebasedatabase.app";
-// Rotation order: the person at position i had ZONES[i] in the anchor week (22 Nov 2026); everyone moves one zone down each week
+// Base rotation order: the person at position i had ZONES[i] in the anchor week (22 Nov 2026); everyone moves one zone down each week
 const PEOPLE = ["Vale","Ida","Dani","Michi","Laura"];
 // Glass order (November 2026 was Ida's turn)
 const GLASS_ORDER = ["Ida","Dani","Laura","Michi","Vale"];
 const ZONES = ["Kitchen","Common room upstairs","Bathroom","Hallway downstairs","Stairs"];
-// Optional one-off swaps for a specific week (key = Sunday of that week), e.g. {"2026-12-13":{"Dani":"Kitchen","Ida":"Bathroom"}}
-const OVERRIDES = {};
 const MIDWEEK = {"Stairs":"Take out bio waste and Restm\u00fcll","Kitchen":"Vacuum the kitchen floor and corridor","Bathroom":"Take out plastic waste","Common room upstairs":"Pick up the kitchen","Hallway downstairs":"Clean showers + toilet"};
 const ANCHOR = new Date(2026,10,22);
 const GLASS_START = {y:2026,m:10,p:0};
@@ -94,20 +100,26 @@ const wkIndex=s=>Math.round((s-ANCHOR)/(7*DAY));
 const mod=(a,n)=>((a%n)+n)%n;
 const fmt=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 const key=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,'0')+"-"+String(d.getDate()).padStart(2,'0');
-function assign(s){const n=wkIndex(s);const a=PEOPLE.map((p,i)=>ZONES[mod(i+n,5)]);
- const o=OVERRIDES[key(s)];if(o)PEOPLE.forEach((p,i)=>{if(o[p])a[i]=o[p]});return a}
+let cur=sundayOf(new Date()), checks={}, logs=[], groc={}, swaps={};
+function assign(s){const n=wkIndex(s), wk=key(s);
+ const list=Object.values(swaps).sort((x,y)=>x.ts-y.ts);
+ const order=PEOPLE.slice();
+ list.filter(w=>w.perm&&w.week<=wk).forEach(w=>{const i=order.indexOf(w.a),j=order.indexOf(w.b);if(i>-1&&j>-1){const t=order[i];order[i]=order[j];order[j]=t}});
+ const a=order.map((p,i)=>ZONES[mod(i+n,5)]);
+ list.filter(w=>!w.perm&&w.week===wk).forEach(w=>{const i=order.indexOf(w.a),j=order.indexOf(w.b);if(i>-1&&j>-1){const t=a[i];a[i]=a[j];a[j]=t}});
+ return {order,a};}
 function glassPerson(y,m){let p=GLASS_START.p,cy=GLASS_START.y,cm=GLASS_START.m;
  if(y*12+m<cy*12+cm) return null; if(y*12+m===cy*12+cm) return GLASS_ORDER[p];
  while(true){cm++;if(cm>11){cm=0;cy++}
   if(SKIP(cy,cm)){if(cy===y&&cm===m) return null;continue}
   p=(p+1)%5; if(cy===y&&cm===m) return GLASS_ORDER[p];}}
-let cur=sundayOf(new Date()), checks={}, logs=[], groc={};
 const ls=k=>JSON.parse(localStorage.getItem(k)||'null');
 async function load(){
  if(DB_URL){try{checks=await (await fetch(DB_URL+"/checks.json")).json()||{};
   groc=await (await fetch(DB_URL+"/groceries.json")).json()||{};
+  swaps=await (await fetch(DB_URL+"/swaps.json")).json()||{};
   logs=Object.values(await (await fetch(DB_URL+"/log.json")).json()||{});$('mode').textContent="";}catch(e){$('mode').textContent="Could not reach the database."}}
- else{checks=ls('checks')||{};logs=ls('logs')||[];groc=ls('groc')||{};$('mode').textContent="Demo mode: data is saved only on this device until a shared database is connected.";}
+ else{checks=ls('checks')||{};logs=ls('logs')||[];groc=ls('groc')||{};swaps=ls('swaps')||{};$('mode').textContent="Demo mode: data is saved only on this device until a shared database is connected.";}
  render();}
 function needName(){const who=$('me').value.trim(); if(!who){alert("Please enter your name first.");return null} localStorage.setItem('myname',who);return who}
 async function addLog(entry){logs.push(entry);
@@ -124,6 +136,22 @@ async function toggle(k,label,week,on){
 async function saveG(id){
  if(DB_URL) await fetch(DB_URL+"/groceries/"+id+".json",{method:groc[id]?"PUT":"DELETE",body:groc[id]?JSON.stringify(groc[id]):null});
  else localStorage.setItem('groc',JSON.stringify(groc));}
+async function saveS(id){
+ if(DB_URL) await fetch(DB_URL+"/swaps/"+id+".json",{method:swaps[id]?"PUT":"DELETE",body:swaps[id]?JSON.stringify(swaps[id]):null});
+ else localStorage.setItem('swaps',JSON.stringify(swaps));}
+async function doSwap(){
+ const a=$('sa').value,b=$('sb').value;
+ if(a===b){alert("Please pick two different people.");return}
+ const who=needName(); if(!who)return;
+ const perm=$('perm').checked, week=key(cur);
+ const id='s'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+ swaps[id]={week,a,b,perm,by:who,ts:Date.now()};
+ await saveS(id);
+ await addLog({name:who,task:'swapped '+a+' and '+b+(perm?' permanently from the week of ':' for the week of ')+week,ts:Date.now(),action:'note'});
+ render();}
+async function undoSwap(id){const who=needName(); if(!who)return;
+ const w=swaps[id];delete swaps[id];await saveS(id);
+ await addLog({name:who,task:'undid the swap of '+w.a+' and '+w.b+' (week of '+w.week+')',ts:Date.now(),action:'note'});render();}
 async function gAdd(e){e.preventDefault();
  const text=$('gtext').value.trim(); if(!text)return;
  const who=needName(); if(!who)return;
@@ -157,19 +185,28 @@ function renderG(){
   sp.innerHTML='<span class="t">'+esc(g.text)+'</span><div class="who">Added by '+esc(g.by)+(g.bought?' &middot; bought by '+esc(g.boughtBy):'')+'</div>';
   const x=document.createElement('button');x.className='x';x.innerHTML='&times;';x.title='Remove';x.onclick=()=>gDel(id);
   d.append(cb,sp,x);box.append(d);});}
+function renderSwaps(){
+ const box=$('swaplist');box.innerHTML='';const wk=key(cur);
+ Object.entries(swaps).filter(([id,w])=>w.week===wk).sort((x,y)=>x[1].ts-y[1].ts).forEach(([id,w])=>{
+  const d=document.createElement('div');d.className='swapitem';
+  const sp=document.createElement('span');sp.innerHTML='<b>'+esc(w.a)+'</b> &#8644; <b>'+esc(w.b)+'</b> &middot; '+(w.perm?'permanent from this week':'this week only')+' <small>(by '+esc(w.by)+')</small>';
+  const u=document.createElement('button');u.className='ghost';u.textContent='Undo';u.onclick=()=>undoSwap(id);
+  d.append(sp,u);box.append(d);});}
 function render(){
- const A=assign(cur), me=$('me').value.trim();
+ const R=assign(cur), A=R.a, order=R.order, me=$('me').value.trim();
  $('wk').textContent="Week of "+fmt(cur);
  $('wksub').textContent="Sunday to Saturday"+(key(cur)===key(sundayOf(new Date()))?" \u00b7 current week":"");
  let h='<tr><th>Member</th><th>Zone</th></tr>';
- PEOPLE.forEach((p,i)=>h+='<tr class="'+(p===me?'me':'')+'"><td>'+p+'</td><td>'+A[i]+'</td></tr>');
+ order.forEach((p,i)=>h+='<tr class="'+(p===me?'me':'')+'"><td>'+p+'</td><td>'+A[i]+'</td></tr>');
  $('zones').innerHTML=h;
- $('swapnote').textContent=OVERRIDES[key(cur)]?"This week includes a swap: "+Object.keys(OVERRIDES[key(cur)]).join(" and ")+" traded zones.":"";
+ const sa=$('sa'),sb=$('sb'),va=sa.value,vb=sb.value;
+ if(!sa.options.length){const o=PEOPLE.map(p=>'<option>'+p+'</option>').join('');sa.innerHTML=o;sb.innerHTML=o;sb.selectedIndex=1}
+ renderSwaps();
  const sun=$('sun'),wd=$('wed');sun.innerHTML=wd.innerHTML='';
- PEOPLE.forEach((p,i)=>{const z=A[i];
+ order.forEach((p,i)=>{const z=A[i];
   sun.append(taskRow("sun_"+z,"<b>"+p+"</b> \u2014 clean "+z,"Sunday",cur));
   wd.append(taskRow("wed_"+z,"<b>"+p+"</b> \u2014 "+MIDWEEK[z],"Wednesday",cur));});
- sun.append(taskRow("sun_trash","<b>"+PEOPLE[A.indexOf("Stairs")]+"</b> \u2014 take out all the trash (stairs duty)","Sunday",cur));
+ sun.append(taskRow("sun_trash","<b>"+order[A.indexOf("Stairs")]+"</b> \u2014 take out all the trash (stairs duty)","Sunday",cur));
  let g=null;for(let i=0;i<7;i++){const d=new Date(cur);d.setDate(d.getDate()+i);const nx=new Date(d);nx.setDate(d.getDate()+1);
   if(nx.getMonth()!==d.getMonth()){g={gp:glassPerson(d.getFullYear(),d.getMonth()),d};}}
  const gd=$('glass');gd.innerHTML='';
@@ -189,5 +226,6 @@ $('next').onclick=()=>{cur.setDate(cur.getDate()+7);render()};
 $('today').onclick=()=>{cur=sundayOf(new Date());render()};
 $('me').oninput=render;
 $('gform').onsubmit=gAdd;
+$('swapbtn').onclick=doSwap;
 load();setInterval(()=>{if(DB_URL)load()},30000);
 </script></body></html>
