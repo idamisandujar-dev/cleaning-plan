@@ -63,7 +63,7 @@ footer{text-align:center;color:var(--muted);font-size:.78rem;padding-bottom:30px
 <div class="mid"><div class="big" id="wk"></div><div class="sub" id="wksub"></div><button class="ghost" id="today" style="margin-top:8px">This week</button></div>
 <button class="ghost" id="next">Next &rarr;</button></div></section>
 
-<section class="card"><h2>Zone rotation</h2><table id="zones"></table></section>
+<section class="card"><h2>Zone rotation</h2><table id="zones"></table><div class="note" id="swapnote"></div></section>
 <section class="card"><h2>Sunday &middot; Cleaning day</h2><div id="sun"></div></section>
 <section class="card"><h2>Wednesday &middot; Midweek</h2><div id="wed"></div></section>
 <section class="card"><h2>Month-end &middot; Glass</h2><div id="glass"></div></section>
@@ -76,8 +76,13 @@ footer{text-align:center;color:var(--muted);font-size:.78rem;padding-bottom:30px
 <script>
 // Shared Firebase Realtime Database (keeps the log, checkmarks and grocery list in sync for everyone)
 const DB_URL = "https://house-management-web-imal-default-rtdb.europe-west1.firebasedatabase.app";
-const PEOPLE = ["Idamis","Dani L","Laura Caspar","Michi Frias Mendoza","Vale"];
+// Rotation order: the person at position i had ZONES[i] in the anchor week (22 Nov 2026); everyone moves one zone down each week
+const PEOPLE = ["Vale","Ida","Dani","Michi","Laura"];
+// Glass order (November 2026 was Ida's turn)
+const GLASS_ORDER = ["Ida","Dani","Laura","Michi","Vale"];
 const ZONES = ["Kitchen","Common room upstairs","Bathroom","Hallway downstairs","Stairs"];
+// Optional one-off swaps for a specific week (key = Sunday of that week), e.g. {"2026-12-13":{"Dani":"Kitchen","Ida":"Bathroom"}}
+const OVERRIDES = {};
 const MIDWEEK = {"Stairs":"Take out bio waste and Restm\u00fcll","Kitchen":"Vacuum the kitchen floor and corridor","Bathroom":"Take out plastic waste","Common room upstairs":"Pick up the kitchen","Hallway downstairs":"Clean showers + toilet"};
 const ANCHOR = new Date(2026,10,22);
 const GLASS_START = {y:2026,m:10,p:0};
@@ -89,13 +94,13 @@ const wkIndex=s=>Math.round((s-ANCHOR)/(7*DAY));
 const mod=(a,n)=>((a%n)+n)%n;
 const fmt=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 const key=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,'0')+"-"+String(d.getDate()).padStart(2,'0');
-const zoneOf=(p,n)=>ZONES[mod(p+n,5)];
-const personIn=(z,n)=>PEOPLE[mod(ZONES.indexOf(z)-n,5)];
+function assign(s){const n=wkIndex(s);const a=PEOPLE.map((p,i)=>ZONES[mod(i+n,5)]);
+ const o=OVERRIDES[key(s)];if(o)PEOPLE.forEach((p,i)=>{if(o[p])a[i]=o[p]});return a}
 function glassPerson(y,m){let p=GLASS_START.p,cy=GLASS_START.y,cm=GLASS_START.m;
- if(y*12+m<cy*12+cm) return null; if(y*12+m===cy*12+cm) return PEOPLE[p];
+ if(y*12+m<cy*12+cm) return null; if(y*12+m===cy*12+cm) return GLASS_ORDER[p];
  while(true){cm++;if(cm>11){cm=0;cy++}
   if(SKIP(cy,cm)){if(cy===y&&cm===m) return null;continue}
-  p=(p+1)%5; if(cy===y&&cm===m) return PEOPLE[p];}}
+  p=(p+1)%5; if(cy===y&&cm===m) return GLASS_ORDER[p];}}
 let cur=sundayOf(new Date()), checks={}, logs=[], groc={};
 const ls=k=>JSON.parse(localStorage.getItem(k)||'null');
 async function load(){
@@ -153,17 +158,18 @@ function renderG(){
   const x=document.createElement('button');x.className='x';x.innerHTML='&times;';x.title='Remove';x.onclick=()=>gDel(id);
   d.append(cb,sp,x);box.append(d);});}
 function render(){
- const n=wkIndex(cur), me=$('me').value.trim();
+ const A=assign(cur), me=$('me').value.trim();
  $('wk').textContent="Week of "+fmt(cur);
  $('wksub').textContent="Sunday to Saturday"+(key(cur)===key(sundayOf(new Date()))?" \u00b7 current week":"");
  let h='<tr><th>Member</th><th>Zone</th></tr>';
- PEOPLE.forEach((p,i)=>h+='<tr class="'+(p===me?'me':'')+'"><td>'+p+'</td><td>'+zoneOf(i,n)+'</td></tr>');
+ PEOPLE.forEach((p,i)=>h+='<tr class="'+(p===me?'me':'')+'"><td>'+p+'</td><td>'+A[i]+'</td></tr>');
  $('zones').innerHTML=h;
+ $('swapnote').textContent=OVERRIDES[key(cur)]?"This week includes a swap: "+Object.keys(OVERRIDES[key(cur)]).join(" and ")+" traded zones.":"";
  const sun=$('sun'),wd=$('wed');sun.innerHTML=wd.innerHTML='';
- PEOPLE.forEach((p,i)=>{const z=zoneOf(i,n);
+ PEOPLE.forEach((p,i)=>{const z=A[i];
   sun.append(taskRow("sun_"+z,"<b>"+p+"</b> \u2014 clean "+z,"Sunday",cur));
   wd.append(taskRow("wed_"+z,"<b>"+p+"</b> \u2014 "+MIDWEEK[z],"Wednesday",cur));});
- sun.append(taskRow("sun_trash","<b>"+personIn("Stairs",n)+"</b> \u2014 take out all the trash (stairs duty)","Sunday",cur));
+ sun.append(taskRow("sun_trash","<b>"+PEOPLE[A.indexOf("Stairs")]+"</b> \u2014 take out all the trash (stairs duty)","Sunday",cur));
  let g=null;for(let i=0;i<7;i++){const d=new Date(cur);d.setDate(d.getDate()+i);const nx=new Date(d);nx.setDate(d.getDate()+1);
   if(nx.getMonth()!==d.getMonth()){g={gp:glassPerson(d.getFullYear(),d.getMonth()),d};}}
  const gd=$('glass');gd.innerHTML='';
