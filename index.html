@@ -37,6 +37,9 @@ tr.me td{background:var(--soft);color:var(--deep)}
 .task input:checked::after{content:"\2713";color:#fff;font-size:14px;font-weight:700;line-height:1}
 .task.done .t{text-decoration:line-through;color:var(--muted)}
 .who{font-size:.78rem;color:var(--pink);font-weight:500;margin-top:2px}
+.grow{flex:1}
+.x{background:transparent;color:var(--muted);padding:2px 8px;font-size:1.1rem;line-height:1}.x:hover{background:var(--soft);color:var(--deep)}
+.add{display:flex;gap:8px;margin-bottom:10px}.add input.name{max-width:none;flex:1}
 .log div{padding:8px 0;border-bottom:1px solid var(--blush);font-size:.88rem;color:var(--text)}
 .log div:last-child{border:0}.log small{color:var(--muted)}
 .note{font-size:.8rem;color:var(--muted);margin-top:10px}
@@ -64,11 +67,14 @@ footer{text-align:center;color:var(--muted);font-size:.78rem;padding-bottom:30px
 <section class="card"><h2>Sunday &middot; Cleaning day</h2><div id="sun"></div></section>
 <section class="card"><h2>Wednesday &middot; Midweek</h2><div id="wed"></div></section>
 <section class="card"><h2>Month-end &middot; Glass</h2><div id="glass"></div></section>
+<section class="card"><h2>Grocery list</h2>
+<form class="add" id="gform"><input class="name" id="gtext" maxlength="120" placeholder="What does the house need?" autocomplete="off"><button type="submit">Add</button></form>
+<div id="groc"></div></section>
 <section class="card"><h2>Activity log</h2><div class="log" id="log"></div></section>
 </main>
 <footer>Made with care for the household</footer>
 <script>
-// Paste your Firebase Realtime Database URL here to share the log between roommates, e.g. "https://my-house-default-rtdb.europe-west1.firebasedatabase.app"
+// Paste your Firebase Realtime Database URL here to share the log and grocery list between roommates, e.g. "https://my-house-default-rtdb.europe-west1.firebasedatabase.app"
 const DB_URL = "";
 const PEOPLE = ["Idamis","Dani L","Laura Caspar","Michi Frias Mendoza","Vale"];
 const ZONES = ["Kitchen","Common room upstairs","Bathroom","Hallway downstairs","Stairs"];
@@ -77,6 +83,7 @@ const ANCHOR = new Date(2026,10,22);
 const GLASS_START = {y:2026,m:10,p:0};
 const SKIP = (y,m)=> m===0 || (y===2027 && [5,6,7].includes(m));
 const DAY=864e5, $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const sundayOf=d=>{const x=new Date(d.getFullYear(),d.getMonth(),d.getDate());x.setDate(x.getDate()-x.getDay());return x};
 const wkIndex=s=>Math.round((s-ANCHOR)/(7*DAY));
 const mod=(a,n)=>((a%n)+n)%n;
@@ -89,33 +96,64 @@ function glassPerson(y,m){let p=GLASS_START.p,cy=GLASS_START.y,cm=GLASS_START.m;
  while(true){cm++;if(cm>11){cm=0;cy++}
   if(SKIP(cy,cm)){if(cy===y&&cm===m) return null;continue}
   p=(p+1)%5; if(cy===y&&cm===m) return PEOPLE[p];}}
-let cur=sundayOf(new Date()), checks={}, logs=[];
+let cur=sundayOf(new Date()), checks={}, logs=[], groc={};
 const ls=k=>JSON.parse(localStorage.getItem(k)||'null');
 async function load(){
  if(DB_URL){try{checks=await (await fetch(DB_URL+"/checks.json")).json()||{};
+  groc=await (await fetch(DB_URL+"/groceries.json")).json()||{};
   logs=Object.values(await (await fetch(DB_URL+"/log.json")).json()||{});$('mode').textContent="";}catch(e){$('mode').textContent="Could not reach the database."}}
- else{checks=ls('checks')||{};logs=ls('logs')||[];$('mode').textContent="Demo mode: checkmarks are saved only on this device until a shared database is connected.";}
+ else{checks=ls('checks')||{};logs=ls('logs')||[];groc=ls('groc')||{};$('mode').textContent="Demo mode: data is saved only on this device until a shared database is connected.";}
  render();}
+function needName(){const who=$('me').value.trim(); if(!who){alert("Please enter your name first.");return null} localStorage.setItem('myname',who);return who}
+async function addLog(entry){logs.push(entry);
+ if(DB_URL) await fetch(DB_URL+"/log.json",{method:"POST",body:JSON.stringify(entry)});
+ else localStorage.setItem('logs',JSON.stringify(logs));}
 async function toggle(k,label,week,on){
- const who=$('me').value.trim(); if(!who){alert("Please enter your name first.");render();return}
- localStorage.setItem('myname',who);
- const ts=Date.now(), entry={name:who,task:label,week,ts,action:on?"did":"unchecked"};
- if(on)checks[k]={name:who,ts}; else delete checks[k]; logs.push(entry);
- if(DB_URL){await fetch(DB_URL+"/checks/"+k+".json",{method:on?"PUT":"DELETE",body:on?JSON.stringify(checks[k]):null});
-  await fetch(DB_URL+"/log.json",{method:"POST",body:JSON.stringify(entry)});}
- else{localStorage.setItem('checks',JSON.stringify(checks));localStorage.setItem('logs',JSON.stringify(logs));}
+ const who=needName(); if(!who){render();return}
+ const ts=Date.now();
+ if(on)checks[k]={name:who,ts}; else delete checks[k];
+ if(DB_URL) await fetch(DB_URL+"/checks/"+k+".json",{method:on?"PUT":"DELETE",body:on?JSON.stringify(checks[k]):null});
+ else localStorage.setItem('checks',JSON.stringify(checks));
+ await addLog({name:who,task:label,week,ts,action:on?"did":"unchecked"});
  render();}
+async function saveG(id){
+ if(DB_URL) await fetch(DB_URL+"/groceries/"+id+".json",{method:groc[id]?"PUT":"DELETE",body:groc[id]?JSON.stringify(groc[id]):null});
+ else localStorage.setItem('groc',JSON.stringify(groc));}
+async function gAdd(e){e.preventDefault();
+ const text=$('gtext').value.trim(); if(!text)return;
+ const who=needName(); if(!who)return;
+ const id='g'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+ groc[id]={text,by:who,ts:Date.now(),bought:false};
+ $('gtext').value='';await saveG(id);
+ await addLog({name:who,task:'added \u201c'+text+'\u201d to the grocery list',ts:Date.now(),action:'note'});render();}
+async function gBuy(id,on){const who=needName(); if(!who){render();return}
+ groc[id].bought=on;groc[id].boughtBy=on?who:null;groc[id].boughtTs=on?Date.now():null;
+ await saveG(id);
+ await addLog({name:who,task:(on?'bought \u201c':'put back \u201c')+groc[id].text+'\u201d',ts:Date.now(),action:'note'});render();}
+async function gDel(id){const who=needName(); if(!who)return;
+ const t=groc[id].text;delete groc[id];await saveG(id);
+ await addLog({name:who,task:'removed \u201c'+t+'\u201d from the grocery list',ts:Date.now(),action:'note'});render();}
 function taskRow(id,label,day,s){
  const k=key(s)+"_"+id, c=checks[k];
  const d=document.createElement('div');d.className='task'+(c?' done':'');
  const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!c;
  cb.onchange=()=>toggle(k,label+" ("+day+")",key(s),cb.checked);
  const sp=document.createElement('div');
- sp.innerHTML='<span class="t">'+label+'</span>'+(c?'<div class="who">Done by '+c.name+' &middot; '+new Date(c.ts).toLocaleString('en-GB',{weekday:'long',hour:'2-digit',minute:'2-digit',day:'numeric',month:'short'})+'</div>':'');
+ sp.innerHTML='<span class="t">'+label+'</span>'+(c?'<div class="who">Done by '+esc(c.name)+' &middot; '+new Date(c.ts).toLocaleString('en-GB',{weekday:'long',hour:'2-digit',minute:'2-digit',day:'numeric',month:'short'})+'</div>':'');
  d.append(cb,sp);return d;}
+function renderG(){
+ const items=Object.entries(groc).sort((a,b)=>(a[1].bought-b[1].bought)||(a[1].ts-b[1].ts));
+ const box=$('groc');box.innerHTML='';
+ if(!items.length){box.innerHTML='<div class="note">Nothing on the list yet.</div>';return}
+ items.forEach(([id,g])=>{
+  const d=document.createElement('div');d.className='task'+(g.bought?' done':'');
+  const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!g.bought;cb.onchange=()=>gBuy(id,cb.checked);
+  const sp=document.createElement('div');sp.className='grow';
+  sp.innerHTML='<span class="t">'+esc(g.text)+'</span><div class="who">Added by '+esc(g.by)+(g.bought?' &middot; bought by '+esc(g.boughtBy):'')+'</div>';
+  const x=document.createElement('button');x.className='x';x.innerHTML='&times;';x.title='Remove';x.onclick=()=>gDel(id);
+  d.append(cb,sp,x);box.append(d);});}
 function render(){
  const n=wkIndex(cur), me=$('me').value.trim();
- const sat=new Date(cur);sat.setDate(sat.getDate()+6);
  $('wk').textContent="Week of "+fmt(cur);
  $('wksub').textContent="Sunday to Saturday"+(key(cur)===key(sundayOf(new Date()))?" \u00b7 current week":"");
  let h='<tr><th>Member</th><th>Zone</th></tr>';
@@ -133,8 +171,10 @@ function render(){
  else if(g){gd.textContent="No glass duty this month (break month).";}
  else{const m=new Date(cur.getFullYear(),cur.getMonth(),1);const gp=glassPerson(cur.getFullYear(),cur.getMonth());
   gd.innerHTML='Glass for '+m.toLocaleDateString('en-GB',{month:'long',year:'numeric'})+': '+(gp?'<b>'+gp+'</b> (due at month-end)':'no duty this month (break month)');}
+ renderG();
  $('log').innerHTML=logs.slice().reverse().slice(0,60).map(l=>{const t=new Date(l.ts);
-  return '<div><b>'+l.name+'</b> '+(l.action==="did"?'completed':'unchecked')+' \u201c'+l.task.replace(/<[^>]+>/g,'')+'\u201d<br><small>'+t.toLocaleString('en-GB',{weekday:'long',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'</small></div>'}).join('')||'<small>No entries yet.</small>';
+  const what=l.action==="note"?esc(l.task):(l.action==="did"?'completed':'unchecked')+' \u201c'+esc(l.task.replace(/<[^>]+>/g,''))+'\u201d';
+  return '<div><b>'+esc(l.name)+'</b> '+what+'<br><small>'+t.toLocaleString('en-GB',{weekday:'long',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})+'</small></div>'}).join('')||'<small>No entries yet.</small>';
 }
 $('names').innerHTML=PEOPLE.map(p=>'<option value="'+p+'">').join('');
 $('me').value=localStorage.getItem('myname')||'';
@@ -142,5 +182,6 @@ $('prev').onclick=()=>{cur.setDate(cur.getDate()-7);render()};
 $('next').onclick=()=>{cur.setDate(cur.getDate()+7);render()};
 $('today').onclick=()=>{cur=sundayOf(new Date());render()};
 $('me').oninput=render;
+$('gform').onsubmit=gAdd;
 load();setInterval(()=>{if(DB_URL)load()},30000);
 </script></body></html>
